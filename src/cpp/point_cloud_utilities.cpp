@@ -5,8 +5,12 @@
 
 #include "Eigen/Dense"
 
+#include <algorithm>
 #include <cfloat>
+#include <cmath>
+#include <limits>
 #include <numeric>
+#include <stdexcept>
 
 std::vector<std::vector<size_t>> generate_knn(const std::vector<Vector3>& points, size_t k) {
 
@@ -15,6 +19,102 @@ std::vector<std::vector<size_t>> generate_knn(const std::vector<Vector3>& points
   std::vector<std::vector<size_t>> result;
   for (size_t i = 0; i < points.size(); i++) {
     result.emplace_back(finder.kNearestNeighbors(i, k));
+  }
+
+  return result;
+}
+
+
+double estimate_knn_position_scale(const std::vector<Vector3>& points, size_t k) {
+  if (points.size() <= 1 || k == 0) {
+    return 1.0;
+  }
+
+  size_t effectiveK = std::min(k, points.size() - 1);
+  if (effectiveK == 0) {
+    return 1.0;
+  }
+
+  std::vector<double> kthNeighborDistances;
+  kthNeighborDistances.reserve(points.size());
+
+  for (size_t i = 0; i < points.size(); i++) {
+    std::vector<double> dists;
+    dists.reserve(points.size() - 1);
+
+    for (size_t j = 0; j < points.size(); j++) {
+      if (i == j) continue;
+      double dist = norm(points[j] - points[i]);
+      if (std::isfinite(dist) && dist > 0.0) {
+        dists.push_back(dist);
+      }
+    }
+
+    if (dists.empty()) continue;
+
+    size_t kthInd = std::min(effectiveK - 1, dists.size() - 1);
+    std::nth_element(dists.begin(), dists.begin() + kthInd, dists.end());
+    double kthDist = dists[kthInd];
+    if (std::isfinite(kthDist) && kthDist > 0.0) {
+      kthNeighborDistances.push_back(kthDist);
+    }
+  }
+
+  if (kthNeighborDistances.empty()) {
+    return 1.0;
+  }
+
+  size_t medianInd = kthNeighborDistances.size() / 2;
+  std::nth_element(kthNeighborDistances.begin(), kthNeighborDistances.begin() + medianInd, kthNeighborDistances.end());
+  return kthNeighborDistances[medianInd];
+}
+
+
+std::vector<std::vector<size_t>> generate_bilateral_knn(const std::vector<Vector3>& points,
+                                                        const std::vector<Vector3>& normals, size_t k,
+                                                        double positionScale, double normalWeight) {
+
+  if (normals.size() != points.size()) {
+    throw std::runtime_error("`normals` must match `points` in `generate_bilateral_knn`");
+  }
+  if (!(std::isfinite(positionScale) && positionScale > 0.0)) {
+    throw std::runtime_error("`positionScale` must be a finite positive scalar");
+  }
+  if (!(std::isfinite(normalWeight) && normalWeight >= 0.0)) {
+    throw std::runtime_error("`normalWeight` must be a finite non-negative scalar");
+  }
+
+  std::vector<std::vector<size_t>> result(points.size());
+  if (points.size() <= 1 || k == 0) {
+    return result;
+  }
+
+  size_t effectiveK = std::min(k, points.size() - 1);
+  for (size_t i = 0; i < points.size(); i++) {
+    std::vector<std::pair<double, size_t>> scores;
+    scores.reserve(points.size() - 1);
+
+    for (size_t j = 0; j < points.size(); j++) {
+      if (i == j) continue;
+
+      Vector3 dx = points[j] - points[i];
+      dx /= positionScale;
+      Vector3 dn = normals[j] - normals[i];
+      double distSq = norm2(dx) + normalWeight * norm2(dn);
+      scores.emplace_back(distSq, j);
+    }
+
+    auto scoreCmp = [](const std::pair<double, size_t>& a, const std::pair<double, size_t>& b) {
+      if (a.first != b.first) return a.first < b.first;
+      return a.second < b.second;
+    };
+
+    std::partial_sort(scores.begin(), scores.begin() + effectiveK, scores.end(), scoreCmp);
+
+    result[i].reserve(effectiveK);
+    for (size_t iN = 0; iN < effectiveK; iN++) {
+      result[i].push_back(scores[iN].second);
+    }
   }
 
   return result;
@@ -58,7 +158,7 @@ std::vector<Vector3> generate_normals(const std::vector<Vector3>& points, const 
 
 
 std::vector<std::vector<Vector2>> generate_coords_projection(const std::vector<Vector3>& points,
-                                                             const std::vector<Vector3> normals,
+                                                             const std::vector<Vector3>& normals,
                                                              const Neighbors_t& neigh) {
   std::vector<std::vector<Vector2>> coords(points.size());
 
