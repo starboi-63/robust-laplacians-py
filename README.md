@@ -43,6 +43,14 @@ points = np.vstack((
 
 # Build point cloud Laplacian
 L, M = robust_laplacian.point_cloud_laplacian(points)
+# or, if you already have normals, use bilateral neighborhoods in [x / h, sqrt(lambda) n]:
+# L, M = robust_laplacian.point_cloud_laplacian(
+#     points,
+#     normals=normals,
+#     neighborhood_mode="bilateral",
+#     position_scale=h,
+#     normal_weight=lambda_,
+# )
 
 # (or for a mesh)
 # L, M = robust_laplacian.mesh_laplacian(verts, faces)
@@ -70,10 +78,15 @@ This package exposes just two functions:
   - `faces`  is an `F x 3` numpy array of face indices, where each is a 0-based index referring to a vertex
   - `mollify_factor` amount of intrinsic mollifcation to perform. `0` disables, larger values will increase numerical stability, while very large values will slightly implicitly smooth out the geometry. The range of reasonable settings is roughly `0` to `1e-3`.  The default value should usually be sufficient.
   - `return L, M` a pair of scipy sparse matrices for the Laplacian `L` and mass matrix `M` 
-- `point_cloud_laplacian(points, mollify_factor=1e-5, n_neighbors=30)` 
+- `point_cloud_laplacian(points, mollify_factor=1e-5, n_neighbors=30, normals=None, neighborhood_mode="auto", position_scale=None, normal_weight=1.0)` 
   - `points` is an `V x 3` numpy array of point positions
   - `mollify_factor` amount of intrinsic mollifcation to perform. `0` disables, larger values will increase numerical stability, while very large values will slightly implicitly smooth out the geometry. The range of reasonable settings is roughly `0` to `1e-3`.  The default value should usually be sufficient.
   - `n_neighbors` is the number of nearest neighbors to use when constructing local triangulations. This parameter has little effect on the resulting matrices, and the default value is almost always sufficient.
+  - `normals` is an optional `V x 3` numpy array of per-point normals. When omitted, normals are estimated internally from local neighborhoods.
+  - `neighborhood_mode` controls the KNN search used to build local point-cloud triangulations. `"euclidean"` uses the original 3D KNN search. `"bilateral"` uses KNN in the lifted space `[x / h, sqrt(lambda) n]`, equivalent to the distance `||x-y||^2 / h^2 + lambda ||n-m||^2`. `"auto"` chooses `"bilateral"` when `normals` are supplied and `"euclidean"` otherwise.
+  - `position_scale` is the bilateral position scale `h`. When left as `None`, a reasonable scale is estimated from the median distance to the `n_neighbors`-th Euclidean neighbor.
+  - `normal_weight` is the bilateral normal weight `lambda`. Larger values suppress cross-sheet connections more aggressively when normals differ.
+  - If the extension has been rebuilt with the new binding, the supplied normals and bilateral neighborhood parameters are forwarded directly to C++. Otherwise the Python wrapper falls back to constructing the local triangulations itself before calling the mesh Laplacian routine.
   - `return L, M` a pair of scipy sparse matrices for the Laplacian `L` and mass matrix `M` 
 
 ### Installation

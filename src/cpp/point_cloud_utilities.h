@@ -21,6 +21,7 @@ Neighbors_t generate_knn(const std::vector<Vector3>& points, size_t k);
 
 // Generate the k-nearest-neighbors under the bilateral distance
 //   ||x_i - x_j||^2 / h^2 + lambda ||n_i - n_j||^2.
+// Implemented via a 6D KDTree search in [x / h, sqrt(lambda) n].
 // The list will _not_ include the center point.
 Neighbors_t generate_bilateral_knn(const std::vector<Vector3>& points, const std::vector<Vector3>& normals, size_t k,
                                    double positionScale, double normalWeight);

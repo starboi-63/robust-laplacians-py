@@ -19,6 +19,7 @@ pybind11_add_module(robust_laplacian_bindings
 
 include_directories(robust_laplacian_bindings ${CMAKE_CURRENT_SOURCE_DIR}/src/cpp)
 include_directories(robust_laplacian_bindings ${CMAKE_CURRENT_SOURCE_DIR}/deps/jc_voronoi/include)
+include_directories(robust_laplacian_bindings ${CMAKE_CURRENT_SOURCE_DIR}/deps/nanoflann/include)
 
 target_link_libraries(robust_laplacian_bindings PRIVATE geometry-central)
 
