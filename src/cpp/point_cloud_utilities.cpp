@@ -4,9 +4,54 @@
 #include "geometrycentral/utilities/knn.h"
 
 #include "Eigen/Dense"
+#ifndef NANOFLANN_FIRST_MATCH
+#define NANOFLANN_FIRST_MATCH
+#endif
+#include "nanoflann.hpp"
 
+#include <algorithm>
+#include <array>
 #include <cfloat>
+#include <cmath>
+#include <limits>
 #include <numeric>
+#include <stdexcept>
+
+namespace {
+
+constexpr size_t bilateralKNNDim = 6;
+constexpr int bilateralKNNLeafMaxSize = 10;
+
+struct BilateralCloudAdaptor {
+  BilateralCloudAdaptor(const std::vector<Vector3>& points, const std::vector<Vector3>& normals, double invPositionScale,
+                        double normalScale)
+      : liftedPoints(points.size()) {
+    for (size_t i = 0; i < points.size(); i++) {
+      liftedPoints[i] = std::array<double, bilateralKNNDim>{
+          points[i].x * invPositionScale, points[i].y * invPositionScale, points[i].z * invPositionScale,
+          normals[i].x * normalScale,     normals[i].y * normalScale,     normals[i].z * normalScale};
+    }
+  }
+
+  inline size_t kdtree_get_point_count() const { return liftedPoints.size(); }
+
+  inline double kdtree_get_pt(const size_t idx, const size_t dim) const { return liftedPoints[idx][dim]; }
+
+  template <class BBOX>
+  bool kdtree_get_bbox(BBOX&) const {
+    return false;
+  }
+
+  const std::array<double, bilateralKNNDim>& point(size_t idx) const { return liftedPoints[idx]; }
+
+  std::vector<std::array<double, bilateralKNNDim>> liftedPoints;
+};
+
+using BilateralKDTree =
+    nanoflann::KDTreeSingleIndexAdaptor<nanoflann::L2_Simple_Adaptor<double, BilateralCloudAdaptor>,
+                                        BilateralCloudAdaptor, bilateralKNNDim>;
+
+} // namespace
 
 std::vector<std::vector<size_t>> generate_knn(const std::vector<Vector3>& points, size_t k) {
 
@@ -15,6 +60,118 @@ std::vector<std::vector<size_t>> generate_knn(const std::vector<Vector3>& points
   std::vector<std::vector<size_t>> result;
   for (size_t i = 0; i < points.size(); i++) {
     result.emplace_back(finder.kNearestNeighbors(i, k));
+  }
+
+  return result;
+}
+
+
+double estimate_knn_position_scale(const std::vector<Vector3>& points, size_t k) {
+  if (points.size() <= 1 || k == 0) {
+    return 1.0;
+  }
+
+  size_t effectiveK = std::min(k, points.size() - 1);
+  if (effectiveK == 0) {
+    return 1.0;
+  }
+
+  std::vector<double> kthNeighborDistances;
+  kthNeighborDistances.reserve(points.size());
+
+  for (size_t i = 0; i < points.size(); i++) {
+    std::vector<double> dists;
+    dists.reserve(points.size() - 1);
+
+    for (size_t j = 0; j < points.size(); j++) {
+      if (i == j) continue;
+      double dist = norm(points[j] - points[i]);
+      if (std::isfinite(dist) && dist > 0.0) {
+        dists.push_back(dist);
+      }
+    }
+
+    if (dists.empty()) continue;
+
+    size_t kthInd = std::min(effectiveK - 1, dists.size() - 1);
+    std::nth_element(dists.begin(), dists.begin() + kthInd, dists.end());
+    double kthDist = dists[kthInd];
+    if (std::isfinite(kthDist) && kthDist > 0.0) {
+      kthNeighborDistances.push_back(kthDist);
+    }
+  }
+
+  if (kthNeighborDistances.empty()) {
+    return 1.0;
+  }
+
+  size_t medianInd = kthNeighborDistances.size() / 2;
+  std::nth_element(kthNeighborDistances.begin(), kthNeighborDistances.begin() + medianInd, kthNeighborDistances.end());
+  return kthNeighborDistances[medianInd];
+}
+
+
+std::vector<std::vector<size_t>> generate_bilateral_knn(const std::vector<Vector3>& points,
+                                                        const std::vector<Vector3>& normals, size_t k,
+                                                        double positionScale, double normalWeight) {
+
+  if (normals.size() != points.size()) {
+    throw std::runtime_error("`normals` must match `points` in `generate_bilateral_knn`");
+  }
+  if (!(std::isfinite(positionScale) && positionScale > 0.0)) {
+    throw std::runtime_error("`positionScale` must be a finite positive scalar");
+  }
+  if (!(std::isfinite(normalWeight) && normalWeight >= 0.0)) {
+    throw std::runtime_error("`normalWeight` must be a finite non-negative scalar");
+  }
+
+  std::vector<std::vector<size_t>> result(points.size());
+  if (points.size() <= 1 || k == 0) {
+    return result;
+  }
+
+  double invPositionScale = 1.0 / positionScale;
+  double normalScale = std::sqrt(normalWeight);
+  BilateralCloudAdaptor cloudAdaptor(points, normals, invPositionScale, normalScale);
+  BilateralKDTree kdTree(bilateralKNNDim, cloudAdaptor,
+                         nanoflann::KDTreeSingleIndexAdaptorParams(bilateralKNNLeafMaxSize));
+
+  size_t effectiveK = std::min(k, points.size() - 1);
+  size_t queryResultCount = std::min(points.size(), effectiveK + 1);
+
+  for (size_t i = 0; i < points.size(); i++) {
+    std::vector<size_t> candidateIndices(queryResultCount);
+    std::vector<double> candidateDistSq(queryResultCount);
+    nanoflann::KNNResultSet<double, size_t> resultSet(queryResultCount);
+    resultSet.init(candidateIndices.data(), candidateDistSq.data());
+    kdTree.findNeighbors(resultSet, cloudAdaptor.point(i).data());
+
+    result[i].reserve(effectiveK);
+    for (size_t iCand = 0; iCand < resultSet.size() && result[i].size() < effectiveK; iCand++) {
+      size_t neighInd = candidateIndices[iCand];
+      if (neighInd == i) continue;
+      result[i].push_back(neighInd);
+    }
+
+    if (result[i].size() == effectiveK) continue;
+
+    // Fallback path for edge cases where the fixed-size query unexpectedly did not return enough neighbors.
+    candidateIndices.resize(points.size());
+    candidateDistSq.resize(points.size());
+    nanoflann::KNNResultSet<double, size_t> fullResultSet(points.size());
+    fullResultSet.init(candidateIndices.data(), candidateDistSq.data());
+    kdTree.findNeighbors(fullResultSet, cloudAdaptor.point(i).data());
+
+    result[i].clear();
+    for (size_t iCand = 0; iCand < fullResultSet.size() && result[i].size() < effectiveK; iCand++) {
+      size_t neighInd = candidateIndices[iCand];
+      if (neighInd == i) continue;
+      result[i].push_back(neighInd);
+    }
+
+    if (result[i].size() < effectiveK) {
+      throw std::runtime_error("failed to compute enough neighbors in `generate_bilateral_knn`");
+    }
   }
 
   return result;
@@ -58,7 +215,7 @@ std::vector<Vector3> generate_normals(const std::vector<Vector3>& points, const 
 
 
 std::vector<std::vector<Vector2>> generate_coords_projection(const std::vector<Vector3>& points,
-                                                             const std::vector<Vector3> normals,
+                                                             const std::vector<Vector3>& normals,
                                                              const Neighbors_t& neigh) {
   std::vector<std::vector<Vector2>> coords(points.size());
 
