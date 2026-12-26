@@ -1,1 +1,1 @@
-from robust_laplacian.core import *
+from .core import *

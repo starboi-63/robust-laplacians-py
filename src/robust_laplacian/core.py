@@ -1,6 +1,6 @@
 import numpy as np
 
-import robust_laplacian_bindings as rlb
+from . import robust_laplacian_bindings as rlb
 
 _NEIGHBORHOOD_MODE_EUCLIDEAN = 0
 _NEIGHBORHOOD_MODE_BILATERAL = 1

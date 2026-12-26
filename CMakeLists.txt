@@ -23,4 +23,4 @@ include_directories(robust_laplacian_bindings ${CMAKE_CURRENT_SOURCE_DIR}/deps/n
 
 target_link_libraries(robust_laplacian_bindings PRIVATE geometry-central)
 
-install(TARGETS robust_laplacian_bindings LIBRARY DESTINATION .)
+install(TARGETS robust_laplacian_bindings LIBRARY DESTINATION robust_laplacian)
