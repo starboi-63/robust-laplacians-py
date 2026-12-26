@@ -1,117 +1,93 @@
-[![actions status linux](https://github.com/nmwsharp/robust-laplacians-py/workflows/Test%20Linux/badge.svg)](https://github.com/nmwsharp/robust-laplacians-py/actions)
-[![actions status macOS](https://github.com/nmwsharp/robust-laplacians-py/workflows/Test%20macOS/badge.svg)](https://github.com/nmwsharp/robust-laplacians-py/actions)
-[![actions status windows](https://github.com/nmwsharp/robust-laplacians-py/workflows/Test%20Windows/badge.svg)](https://github.com/nmwsharp/robust-laplacians-py/actions)
-[![PyPI](https://img.shields.io/pypi/v/robust-laplacian?style=plastic)](https://pypi.org/project/robust-laplacian/)
+# Robust Laplacians for meshes and point clouds
 
-A Python package for high-quality Laplace matrices on meshes and point clouds. `pip install robust_laplacian`
+This fork of [Nicholas Sharp's Python package](https://github.com/nmwsharp/robust-laplacians-py) adds Arman Maesumi's bilateral neighborhoods for point cloud Laplacians.
 
-The Laplacian is at the heart of many algorithms across geometry processing, simulation, and machine learning. This library builds a high-quality, robust Laplace matrix which often improves the performance of these algorithms, and wraps it all up in a simple, single-function API! 
+![Eigenvectors of a point cloud Laplacian](teaser_cloud.jpg)
 
-**Sample**: computing eigenvectors of the point cloud Laplacian
-![demo image of eigenvectors on point cloud](https://github.com/nmwsharp/robust-laplacians-py/blob/master/teaser_cloud.jpg?raw=true)
+For a triangle mesh or point cloud, the package computes a sparse Laplace matrix `L` and a diagonal lumped mass matrix `M`. The algorithm uses intrinsic Delaunay triangulation and intrinsic mollification to handle nonmanifold meshes and degenerate triangles. The strong form of the Laplacian is `M⁻¹L`.
 
-Given as input a triangle mesh with arbitrary connectivity (could be nonmanifold, have boundary, etc), OR a point cloud, this library builds an `NxN` sparse Laplace matrix, where `N` is the number of vertices/points. This Laplace matrix is similar to the _cotan-Laplacian_ used widely in geometric computing, but internally the algorithm constructs an _intrinsic Delaunay triangulation_ of the surface, which gives the Laplace matrix great numerical properties. The resulting Laplacian is always a symmetric positive-definite matrix, with all positive edge weights. Additionally, this library performs _intrinsic mollification_ to alleviate floating-point issues with degenerate triangles.  
+The Laplace matrix `L` is positive semidefinite. Its sign convention is opposite to that of libigl's `igl.cotmatrix`.
 
-The resulting Laplace matrix `L` is a "weak" Laplace matrix, so we also generate a diagonal lumped mass matrix `M`, where each diagonal entry holds an area associated with the mesh element. The "strong" Laplacian can then be formed as `M^-1 L`, or a Poisson problem could be solved as `L x = M y`. 
+See [A Laplacian for Nonmanifold Triangle Meshes](http://www.cs.cmu.edu/~kmcrane/Projects/NonmanifoldLaplace/NonmanifoldLaplace.pdf) by [Nicholas Sharp](http://nmwsharp.com) and [Keenan Crane](http://keenan.is/here) (SGP 2020) and the [C++ implementation and demo](https://github.com/nmwsharp/nonmanifold-laplacian).
 
-A [C++ implementation and demo](https://github.com/nmwsharp/nonmanifold-laplacian) is available.
+## Installation
 
-This library implements the algorithm described in [A Laplacian for Nonmanifold Triangle Meshes](http://www.cs.cmu.edu/~kmcrane/Projects/NonmanifoldLaplace/NonmanifoldLaplace.pdf) by [Nicholas Sharp](http://nmwsharp.com) and [Keenan Crane](http://keenan.is/here) at SGP 2020 (where it won a best paper award!). See the paper for more details, and please use the citation given at the bottom if it contributes to academic work.
-
-### Example
-
-Build a point cloud Laplacian, compute its first 10 eigenvectors, and visualize with [Polyscope](https://polyscope.run/py/)
+Building this fork requires Git and a C++ compiler. SciPy provides the sparse matrix types.
 
 ```shell
-pip install numpy scipy plyfile polyscope robust_laplacian
+pip install scipy git+https://github.com/starboi-63/robust-laplacians-py.git
+```
+
+## Examples
+
+### Bilateral neighborhoods
+
+Supplying surface normals selects bilateral neighborhoods by default. On the unit sphere, each point's position equals its outward unit normal.
+
+```py
+import numpy as np
+import robust_laplacian
+
+points = np.random.default_rng(0).normal(size=(1000, 3))
+points /= np.linalg.norm(points, axis=1, keepdims=True)
+L, M = robust_laplacian.point_cloud_laplacian(points, normals=points)
+```
+
+### Point cloud eigenvectors
+
+Read point positions from `cloud.ply` and visualize the first 10 Laplacian eigenvectors with [Polyscope](https://polyscope.run/py/).
+
+```shell
+pip install plyfile polyscope
 ```
 
 ```py
-import robust_laplacian
-from plyfile import PlyData
 import numpy as np
 import polyscope as ps
+import robust_laplacian
 import scipy.sparse.linalg as sla
+from plyfile import PlyData
 
-# Read input
-plydata = PlyData.read("/path/to/cloud.ply")
-points = np.vstack((
-    plydata['vertex']['x'],
-    plydata['vertex']['y'],
-    plydata['vertex']['z']
-)).T
+vertices = PlyData.read("cloud.ply")["vertex"]
+points = np.column_stack([vertices[axis] for axis in "xyz"])
 
-# Build point cloud Laplacian
 L, M = robust_laplacian.point_cloud_laplacian(points)
-# or, if you already have normals, use bilateral neighborhoods in [x / h, sqrt(lambda) n]:
-# L, M = robust_laplacian.point_cloud_laplacian(
-#     points,
-#     normals=normals,
-#     neighborhood_mode="bilateral",
-#     position_scale=h,
-#     normal_weight=lambda_,
-# )
-
-# (or for a mesh)
-# L, M = robust_laplacian.mesh_laplacian(verts, faces)
-
-# Compute some eigenvectors
 n_eig = 10
 evals, evecs = sla.eigsh(L, n_eig, M, sigma=1e-8)
 
-# Visualize
 ps.init()
 ps_cloud = ps.register_point_cloud("my cloud", points)
 for i in range(n_eig):
-    ps_cloud.add_scalar_quantity("eigenvector_"+str(i), evecs[:,i], enabled=True)
+    ps_cloud.add_scalar_quantity(f"eigenvector_{i}", evecs[:, i], enabled=True)
 ps.show()
 ```
 
-**_NOTE:_** No one can agree on the sign convention for the Laplacian. This library builds the _positive semi-definite_ Laplace matrix, where the diagonal entries are positive and off-diagonal entries are negative. This is the _opposite_ of the sign used by e.g. libIGL in `igl.cotmatrix`, so you may need to flip a sign when converting code.
+## API
 
-### API
-
-This package exposes just two functions:
+Both functions return `L, M` as SciPy sparse matrices. The parameter `mollify_factor` controls intrinsic mollification. Set it to `0` to disable mollification.
 
 - `mesh_laplacian(verts, faces, mollify_factor=1e-5)`
-  - `verts` is an `V x 3` numpy array of vertex positions
-  - `faces`  is an `F x 3` numpy array of face indices, where each is a 0-based index referring to a vertex
-  - `mollify_factor` amount of intrinsic mollifcation to perform. `0` disables, larger values will increase numerical stability, while very large values will slightly implicitly smooth out the geometry. The range of reasonable settings is roughly `0` to `1e-3`.  The default value should usually be sufficient.
-  - `return L, M` a pair of scipy sparse matrices for the Laplacian `L` and mass matrix `M` 
-- `point_cloud_laplacian(points, mollify_factor=1e-5, n_neighbors=30, normals=None, neighborhood_mode="auto", position_scale=None, normal_weight=1.0)` 
-  - `points` is an `V x 3` numpy array of point positions
-  - `mollify_factor` amount of intrinsic mollifcation to perform. `0` disables, larger values will increase numerical stability, while very large values will slightly implicitly smooth out the geometry. The range of reasonable settings is roughly `0` to `1e-3`.  The default value should usually be sufficient.
-  - `n_neighbors` is the number of nearest neighbors to use when constructing local triangulations. This parameter has little effect on the resulting matrices, and the default value is almost always sufficient.
-  - `normals` is an optional `V x 3` numpy array of per-point normals. When omitted, normals are estimated internally from local neighborhoods.
-  - `neighborhood_mode` controls the KNN search used to build local point-cloud triangulations. `"euclidean"` uses the original 3D KNN search. `"bilateral"` uses KNN in the lifted space `[x / h, sqrt(lambda) n]`, equivalent to the distance `||x-y||^2 / h^2 + lambda ||n-m||^2`. `"auto"` chooses `"bilateral"` when `normals` are supplied and `"euclidean"` otherwise.
-  - `position_scale` is the bilateral position scale `h`. When left as `None`, a reasonable scale is estimated from the median distance to the `n_neighbors`-th Euclidean neighbor.
-  - `normal_weight` is the bilateral normal weight `lambda`. Larger values suppress cross-sheet connections more aggressively when normals differ.
-  - If the extension has been rebuilt with the new binding, the supplied normals and bilateral neighborhood parameters are forwarded directly to C++. Otherwise the Python wrapper falls back to constructing the local triangulations itself before calling the mesh Laplacian routine.
-  - `return L, M` a pair of scipy sparse matrices for the Laplacian `L` and mass matrix `M` 
+  - `verts` is a V × 3 NumPy array of vertex positions.
+  - `faces` is an F × 3 NumPy array of triangle vertex indices starting at zero.
+- `point_cloud_laplacian(points, mollify_factor=1e-5, n_neighbors=30, normals=None, neighborhood_mode="auto", position_scale=None, normal_weight=1.0)`
+  - `points` is an N × 3 NumPy array of point positions.
+  - `n_neighbors` is the number of nearest neighbors used for each local triangulation.
+  - `normals` is an optional N × 3 NumPy array of surface normals. If omitted, the algorithm estimates normals from local neighborhoods.
+  - `neighborhood_mode` selects the distance metric. `"euclidean"` uses positions alone. `"bilateral"` requires normals and uses Euclidean distance in the space `[x / h, √λ n]` for position `x` and unit normal `n`. The default `"auto"` selects `"bilateral"` when normals are supplied and `"euclidean"` otherwise.
+  - `position_scale` sets the spatial scale `h`. By default, `h` is the median distance to the *k*th nearest Euclidean neighbor over all points, where `k = n_neighbors`.
+  - `normal_weight` sets the weight `λ`. Larger values penalize differences in surface normals more heavily during neighbor selection.
 
-### Installation
+## Known limitations
 
-The package is availabe via `pip`
+Local Delaunay triangulation can fail for collinear or otherwise degenerate point clouds.
 
-```
-pip install robust_laplacian
-```
+## Dependencies
 
-The underlying algorithm is implemented in C++; the pypi entry includes precompiled binaries for many platforms.
+The package uses [geometry-central](https://geometry-central.net) for Laplacian construction, [pybind11](https://github.com/pybind/pybind11) for Python bindings, [nanoflann](https://github.com/jlblancoc/nanoflann) for bilateral neighbor searches, and [jc_voronoi](https://github.com/JCash/voronoi) for planar Delaunay triangulation.
 
-Very old versions of `pip` might need to be upgraded like `pip install pip --upgrade` to use the precompiled binaries.
+## Citation
 
-Alternately, if no precompiled binary matches your system `pip` will attempt to compile from source on your machine.  This requires a working C++ toolchain, including cmake.
-
-### Known limitations
-
-- For point clouds, this repo uses a simple method to generate planar Delaunay triangulations, which may not be totally robust to collinear or degenerate point clouds.
-
-### Dependencies
-
-This python library is mainly a wrapper around the implementation in the [geometry-central](http://geometry-central.net) library; see there for further dependencies. Additionally, this library uses [pybind11](https://github.com/pybind/pybind11) to generate bindings, and [jc_voronoi](https://github.com/JCash/voronoi) for 2D Delaunay triangulation on point clouds. All are permissively licensed.
-
-### Citation
+If you use this algorithm in academic work, please cite the original paper.
 
 ```
 @article{Sharp:2020:LNT,
@@ -123,14 +99,3 @@ This python library is mainly a wrapper around the implementation in the [geomet
   year={2020}
 }
 ```
-
-### For developers
-
-This repo is configured with CI on github actions to build wheels across platform.
-
-### Deploy a new version
-
-- Commit the desired updates to the `master` branch (or via PR). Include the string `[ci build]` in the commit message to ensure a build happens.
-- Watch the github actions builds to ensure the test & build stages succeed and all wheels are compiled.
-- While you're waiting, update the docs.
-- Create a commit bumping the version in `pyproject.toml`. Include the string `[ci publish]` in the commit message and push.  This will kick off a new github actions build which deploys the wheels to PyPI after compilation. Use the github UI to create a new release + tag matching the version in `pyproject.toml`.
